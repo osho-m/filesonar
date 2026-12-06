@@ -10,6 +10,33 @@ def test_a_mailbox_stops_at_the_message_limit(tmp_path, monkeypatch):
     assert [m.subject for m in mail.parse_mbox(p.read_bytes())] == ["s0", "s1"]
 
 
+def test_one_unreadable_message_does_not_cost_the_mailbox(tmp_path, monkeypatch):
+    original = mail._parse
+
+    def flaky(data):
+        if b"Subject: s1" in data:
+            raise IndexError("a header the parser cannot read")
+        return original(data)
+
+    monkeypatch.setattr(mail, "_parse", flaky)
+    p = mbox(tmp_path / "mixed.mbox", [{"subject": f"s{n}", "body": f"b{n}"} for n in range(3)])
+    assert [m.subject for m in mail.parse_mbox(p.read_bytes())] == ["s0", "s2"]
+
+
+def test_a_header_the_parser_rejects_does_not_hide_the_message(monkeypatch):
+    original = mail.EmailMessage.get
+
+    def get(self, name, failobj=None):
+        if name == "from":
+            raise IndexError("malformed address")
+        return original(self, name, failobj)
+
+    monkeypatch.setattr(mail.EmailMessage, "get", get)
+    parsed = mail.parse_eml(email_message("still here", "body text").as_bytes())
+    assert parsed.subject == "still here"
+    assert parsed.sender is None
+
+
 def test_a_long_body_is_cut_at_the_limit(monkeypatch):
     monkeypatch.setattr(mail, "MAX_BODY_CHARS", 10)
     parsed = mail.parse_eml(email_message("long", "x" * 100).as_bytes())

@@ -107,7 +107,7 @@ def _attachments(msg: EmailMessage) -> list[str]:
 def _parse(data: bytes) -> Mail | None:
     """One message, or None when the bytes carry no e-mail headers at all."""
     msg = message_from_bytes(data, policy=policy.default)
-    if not any(msg.get(name) for name in _ENVELOPE_HEADERS):
+    if not any(_header(msg, name) for name in _ENVELOPE_HEADERS):
         return None
     to = _header(msg, "to")
     cc = _header(msg, "cc")
@@ -135,7 +135,11 @@ def parse_mbox(data: bytes) -> list[Mail]:
     mails: list[Mail] = []
     # The text before the first "From " line is empty, so the first piece is skipped.
     for chunk in _MBOX_SEPARATOR.split(data)[1:]:
-        mail = _parse(_MBOX_ESCAPED.sub(rb"\1", chunk))
+        try:
+            mail = _parse(_MBOX_ESCAPED.sub(rb"\1", chunk))
+        except Exception as exc:  # one damaged message must not cost the whole mailbox
+            log.debug("skipped an unreadable message: %s", exc)
+            continue
         if mail is not None:
             mails.append(mail)
             if len(mails) >= MAX_MESSAGES:
