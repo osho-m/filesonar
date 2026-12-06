@@ -6,8 +6,9 @@ come from anywhere, so:
 - nothing is fetched: HTML mail is reduced to the text a reader sees, and remote images
   and links are never followed;
 - nothing is executed or saved: attachments contribute their file names only;
-- sizes are bounded: a mailbox yields at most ``MAX_MESSAGES`` messages, and one message
-  at most ``MAX_BODY_CHARS`` characters of body text.
+- sizes are bounded: a mailbox yields at most ``MAX_MESSAGES`` messages, one message
+  at most ``MAX_BODY_CHARS`` characters of body text, and one header value or attachment
+  name at most ``MAX_HEADER_CHARS`` characters.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ log = logging.getLogger(__name__)
 MAX_MESSAGES = 5_000
 MAX_BODY_CHARS = 500_000
 MAX_ATTACHMENT_NAMES = 20
+MAX_HEADER_CHARS = 1_000  # one header value or attachment name, e.g. a mass-mailing To: list
 
 # A message with none of these headers is not an e-mail, however it was named.
 _ENVELOPE_HEADERS = ("from", "to", "subject", "date", "message-id")
@@ -61,7 +63,7 @@ class Mail:
 
 def _header(msg: EmailMessage, name: str) -> str | None:
     try:
-        return " ".join(str(msg.get(name, "")).split()) or None
+        return " ".join(str(msg.get(name, "")).split())[:MAX_HEADER_CHARS] or None
     except Exception:  # a malformed header must not lose the message
         return None
 
@@ -96,7 +98,7 @@ def _attachments(msg: EmailMessage) -> list[str]:
     try:
         for part in msg.iter_attachments():
             if name := part.get_filename():
-                names.append(name)
+                names.append(name[:MAX_HEADER_CHARS])
             if len(names) >= MAX_ATTACHMENT_NAMES:
                 break
     except Exception as exc:  # damaged attachment parts: keep the names found so far

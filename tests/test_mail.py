@@ -37,6 +37,17 @@ def test_a_header_the_parser_rejects_does_not_hide_the_message(monkeypatch):
     assert parsed.sender is None
 
 
+def test_long_headers_and_attachment_names_are_cut_at_the_limit(monkeypatch):
+    monkeypatch.setattr(mail, "MAX_HEADER_CHARS", 20)
+    recipients = ", ".join(f"person{n}@example.org" for n in range(1000))
+    msg = email_message("s" * 500, "body", to=recipients, attachments=("n" * 500 + ".pdf",))
+    parsed = mail.parse_eml(msg.as_bytes())
+    assert parsed.subject == "s" * 20
+    assert parsed.recipients is not None and len(parsed.recipients) == 20
+    assert parsed.attachments == ["n" * 20]
+    assert len(parsed.summary()) < 200
+
+
 def test_a_long_body_is_cut_at_the_limit(monkeypatch):
     monkeypatch.setattr(mail, "MAX_BODY_CHARS", 10)
     parsed = mail.parse_eml(email_message("long", "x" * 100).as_bytes())
