@@ -1,0 +1,52 @@
+import pytest
+from samples import email_message, mbox
+
+from filesonar import mail
+
+
+def test_a_mailbox_stops_at_the_message_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(mail, "MAX_MESSAGES", 2)
+    p = mbox(tmp_path / "big.mbox", [{"subject": f"s{n}", "body": f"b{n}"} for n in range(5)])
+    assert [m.subject for m in mail.parse_mbox(p.read_bytes())] == ["s0", "s1"]
+
+
+def test_a_long_body_is_cut_at_the_limit(monkeypatch):
+    monkeypatch.setattr(mail, "MAX_BODY_CHARS", 10)
+    parsed = mail.parse_eml(email_message("long", "x" * 100).as_bytes())
+    assert parsed.body == "x" * 10
+
+
+def test_attachment_names_are_listed_up_to_the_limit(monkeypatch):
+    monkeypatch.setattr(mail, "MAX_ATTACHMENT_NAMES", 2)
+    msg = email_message("files", "see attached", attachments=("a.pdf", "b.pdf", "c.pdf"))
+    assert mail.parse_eml(msg.as_bytes()).attachments == ["a.pdf", "b.pdf"]
+
+
+def test_an_unknown_charset_still_gives_the_message_text():
+    raw = (
+        b"Subject: Old mail\nFrom: a@example.org\n"
+        b"Content-Type: text/plain; charset=made-up-charset\n"
+        b"Content-Transfer-Encoding: 8bit\n\ncaf\xc3\xa9 au lait\n"
+    )
+    parsed = mail.parse_eml(raw)
+    assert parsed.subject == "Old mail"
+    assert "au lait" in parsed.body
+
+
+def test_a_mailbox_with_windows_line_endings_is_split_into_messages():
+    raw = (
+        b"From a@example.org Tue Dec  2 09:30:00 2026\r\nSubject: one\r\n\r\nfirst\r\n\r\n"
+        b"From b@example.org Tue Dec  2 09:31:00 2026\r\nSubject: two\r\n\r\nsecond\r\n"
+    )
+    assert [m.subject for m in mail.parse_mbox(raw)] == ["one", "two"]
+
+
+def test_an_unparseable_date_is_kept_as_written():
+    raw = b"Subject: x\nDate: sometime last week\n\nbody\n"
+    assert mail.parse_eml(raw).date == "sometime last week"
+
+
+@pytest.mark.parametrize("parse", [mail.parse_eml, mail.parse_mbox])
+def test_empty_input_is_an_error(parse):
+    with pytest.raises(mail.MailError):
+        parse(b"")
