@@ -14,6 +14,7 @@ All notable changes are listed here. The format follows
 
 ### Fixed
 
+- A long `.mbox` mailbox is now read only as far as the index keeps (the same text budget as PDFs), instead of parsing every message and discarding most of them.
 - `filesonar watch` no longer holds about 2 GB of memory while idle. The speech and
   sound models no longer keep onnxruntime's memory arena, and they are unloaded after
   5 minutes without use and loaded again when the next audio or video file comes in.

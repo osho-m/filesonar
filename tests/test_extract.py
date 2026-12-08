@@ -416,6 +416,19 @@ def test_eml_html_only_message_is_read_as_text(tmp_path):
     assert "tracker.example" not in text and "color:red" not in text
 
 
+def test_a_long_mailbox_is_read_only_as_far_as_the_indexer_keeps(tmp_path):
+    p = mbox(
+        tmp_path / "long.mbox",
+        [{"subject": f"s{n}", "body": "word " * 100} for n in range(200)],
+    )
+    small = IndexConfig(max_chunks_per_file=2, chunk_chars=600, chunk_overlap=100)
+    out = extract(p, small)
+    pages = [s.page for s in out.segments if s.source == "text"]
+    assert pages[0] == 1 and 1 < len(pages) < 200
+    # The default limits keep far more than two chunks of text, so more is read.
+    assert len([s for s in extract(p, IX).segments if s.source == "text"]) > len(pages)
+
+
 def test_mbox_has_one_section_per_message(tmp_path):
     p = mbox(
         tmp_path / "inbox.mbox",

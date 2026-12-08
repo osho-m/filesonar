@@ -337,7 +337,9 @@ def extract_ipynb(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
 
 def extract_email(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
     is_mbox = path.suffix.lower() == ".mbox"
-    mails = mail.parse_mbox(data) if is_mbox else [mail.parse_eml(data)]
+    # No point reading more of a mailbox than the indexer will keep.
+    budget = cfg.max_chunks_per_file * max(cfg.chunk_chars - cfg.chunk_overlap, 1)
+    mails = mail.parse_mbox(data, budget) if is_mbox else [mail.parse_eml(data)]
     segments: list[Segment] = []
     if not is_mbox:
         message = mails[0]
@@ -348,7 +350,8 @@ def extract_email(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
         details = join_details(subject=message.subject, sender=message.sender, date=message.date)
         return Extraction(kind="document", segments=segments, details=details)
 
-    # In a mailbox the "page" is the message number, so a result points to the message.
+    # In a mailbox the "page" is the number of the message among those that could be read,
+    # so a result points to the message.
     # Each message carries its own header lines as text, so the per-file chunk limit
     # applies to the whole mailbox and not only to the message bodies.
     for number, message in enumerate(mails, 1):
