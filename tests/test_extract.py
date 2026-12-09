@@ -416,17 +416,23 @@ def test_eml_html_only_message_is_read_as_text(tmp_path):
     assert "tracker.example" not in text and "color:red" not in text
 
 
-def test_a_long_mailbox_is_read_only_as_far_as_the_indexer_keeps(tmp_path):
+def test_a_long_mailbox_is_read_until_the_indexer_has_its_chunks(tmp_path):
+    # Each message is just under one chunk, so a character budget of
+    # max_chunks_per_file * (chunk_chars - chunk_overlap) would stop after 6 messages
+    # while the indexer still has room for 10 chunks.
     p = mbox(
         tmp_path / "long.mbox",
-        [{"subject": f"s{n}", "body": "word " * 100} for n in range(200)],
+        [{"subject": f"s{n}", "body": "word " * 90} for n in range(40)],
     )
-    small = IndexConfig(max_chunks_per_file=2, chunk_chars=600, chunk_overlap=100)
-    out = extract(p, small)
-    pages = [s.page for s in out.segments if s.source == "text"]
-    assert pages[0] == 1 and 1 < len(pages) < 200
-    # The default limits keep far more than two chunks of text, so more is read.
-    assert len([s for s in extract(p, IX).segments if s.source == "text"]) > len(pages)
+    cfg = IndexConfig(max_chunks_per_file=10, chunk_chars=600, chunk_overlap=300)
+    out = extract(p, cfg)
+    assert [s.page for s in out.segments if s.source == "text"] == list(range(1, 11))
+    assert out.details == "messages: 10+"
+
+
+def test_a_mailbox_read_to_the_end_is_not_marked_as_cut(tmp_path):
+    p = mbox(tmp_path / "short.mbox", [{"subject": f"s{n}", "body": "hi"} for n in range(3)])
+    assert extract(p, IX).details == "messages: 3"
 
 
 def test_whitespace_in_a_message_does_not_use_up_the_mailbox_budget(tmp_path):
@@ -436,10 +442,10 @@ def test_whitespace_in_a_message_does_not_use_up_the_mailbox_budget(tmp_path):
         [{"subject": "padded", "body": padded}]
         + [{"subject": f"s{n}", "body": f"short message {n}"} for n in range(5)],
     )
-    small = IndexConfig(max_chunks_per_file=2, chunk_chars=600, chunk_overlap=100)
-    pages = [s.page for s in extract(p, small).segments if s.source == "text"]
-    # The first message holds under 100 characters of text once cleaned, so the
-    # five short messages after it all fit in the budget of 1,000 characters.
+    cfg = IndexConfig(max_chunks_per_file=10, chunk_chars=600, chunk_overlap=100)
+    pages = [s.page for s in extract(p, cfg).segments if s.source == "text"]
+    # The first message holds under 100 characters of text once cleaned, so it is one chunk
+    # and the five short messages after it fit in the indexer's ten.
     assert pages == [1, 2, 3, 4, 5, 6]
 
 

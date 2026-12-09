@@ -27,6 +27,7 @@ from docx import Document
 from PIL import ExifTags, Image, ImageFile, ImageOps, UnidentifiedImageError
 
 from . import mail, media, office
+from .chunking import chunk_text
 from .config import IndexConfig, MediaConfig
 from .models import VIDEO_PROMPT, Captioner, ModelError
 from .office import html_to_text
@@ -350,19 +351,22 @@ def extract_email(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
     # so a result points to the message.
     # Each message carries its own header lines as text, so the per-file chunk limit
     # applies to the whole mailbox and not only to the message bodies.
-    # No point reading more of it than the indexer will keep: the budget counts the cleaned
-    # text, as in extract_pdf.
-    budget = cfg.max_chunks_per_file * max(cfg.chunk_chars - cfg.chunk_overlap, 1)
-    collected = 0
+    # No point reading more of it than the indexer will keep, so count the chunks the same
+    # way the indexer does (each message is chunked on its own).
+    messages = mail.iter_mbox(data)
+    kept = 0
     count = 0
-    for count, message in enumerate(mail.iter_mbox(data), 1):
+    cut = False
+    for count, message in enumerate(messages, 1):
         if text := _clean("\n".join((message.summary(), message.body))):
             segments.append(Segment(text, page=count))
-            collected += len(text)
-        if collected >= budget:
-            log.info("%s: stopped after %d messages", path, count)
+            kept += len(chunk_text(text, cfg.chunk_chars, cfg.chunk_overlap))
+        if kept >= cfg.max_chunks_per_file:
+            cut = next(messages, None) is not None
+            if cut:
+                log.info("%s: stopped after %d messages", path, count)
             break
-    details = join_details(messages=str(count))
+    details = join_details(messages=f"{count}+" if cut else str(count))
     if details:
         segments.append(Segment(details, source="metadata"))
     return Extraction(kind="document", segments=segments, details=details)
