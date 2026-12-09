@@ -429,6 +429,20 @@ def test_a_long_mailbox_is_read_only_as_far_as_the_indexer_keeps(tmp_path):
     assert len([s for s in extract(p, IX).segments if s.source == "text"]) > len(pages)
 
 
+def test_whitespace_in_a_message_does_not_use_up_the_mailbox_budget(tmp_path):
+    padded = "intro" + "\n" + " " * 4000 + "\n" * 4000 + "outro"
+    p = mbox(
+        tmp_path / "padded.mbox",
+        [{"subject": "padded", "body": padded}]
+        + [{"subject": f"s{n}", "body": f"short message {n}"} for n in range(5)],
+    )
+    small = IndexConfig(max_chunks_per_file=2, chunk_chars=600, chunk_overlap=100)
+    pages = [s.page for s in extract(p, small).segments if s.source == "text"]
+    # The first message holds under 100 characters of text once cleaned, so the
+    # five short messages after it all fit in the budget of 1,000 characters.
+    assert pages == [1, 2, 3, 4, 5, 6]
+
+
 def test_mbox_has_one_section_per_message(tmp_path):
     p = mbox(
         tmp_path / "inbox.mbox",

@@ -336,13 +336,9 @@ def extract_ipynb(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
 
 
 def extract_email(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
-    is_mbox = path.suffix.lower() == ".mbox"
-    # No point reading more of a mailbox than the indexer will keep.
-    budget = cfg.max_chunks_per_file * max(cfg.chunk_chars - cfg.chunk_overlap, 1)
-    mails = mail.parse_mbox(data, budget) if is_mbox else [mail.parse_eml(data)]
     segments: list[Segment] = []
-    if not is_mbox:
-        message = mails[0]
+    if path.suffix.lower() != ".mbox":
+        message = mail.parse_eml(data)
         if body := _clean(message.body):
             segments.append(Segment(body))
         if summary := message.summary():
@@ -354,10 +350,19 @@ def extract_email(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
     # so a result points to the message.
     # Each message carries its own header lines as text, so the per-file chunk limit
     # applies to the whole mailbox and not only to the message bodies.
-    for number, message in enumerate(mails, 1):
+    # No point reading more of it than the indexer will keep: the budget counts the cleaned
+    # text, as in extract_pdf.
+    budget = cfg.max_chunks_per_file * max(cfg.chunk_chars - cfg.chunk_overlap, 1)
+    collected = 0
+    count = 0
+    for count, message in enumerate(mail.iter_mbox(data), 1):
         if text := _clean("\n".join((message.summary(), message.body))):
-            segments.append(Segment(text, page=number))
-    details = join_details(messages=str(len(mails)))
+            segments.append(Segment(text, page=count))
+            collected += len(text)
+        if collected >= budget:
+            log.info("%s: stopped after %d messages", path, count)
+            break
+    details = join_details(messages=str(count))
     if details:
         segments.append(Segment(details, source="metadata"))
     return Extraction(kind="document", segments=segments, details=details)
