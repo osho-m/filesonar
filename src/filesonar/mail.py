@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from email import message_from_bytes, policy, utils
 from email.message import EmailMessage
@@ -130,11 +131,15 @@ def parse_eml(data: bytes) -> Mail:
     return mail
 
 
-def parse_mbox(data: bytes) -> list[Mail]:
+def iter_mbox(data: bytes) -> Iterator[Mail]:
+    """The messages of a mailbox, in file order, read one at a time.
+
+    A caller that only keeps the beginning can stop early without parsing the rest.
+    """
     data = data.lstrip()
     if not data.startswith(b"From "):
         raise MailError("not an mbox file (it does not start with a 'From ' line)")
-    mails: list[Mail] = []
+    count = 0
     # The text before the first "From " line is empty, so the first piece is skipped.
     for chunk in _MBOX_SEPARATOR.split(data)[1:]:
         try:
@@ -143,9 +148,13 @@ def parse_mbox(data: bytes) -> list[Mail]:
             log.debug("skipped an unreadable message: %s", exc)
             continue
         if mail is not None:
-            mails.append(mail)
-            if len(mails) >= MAX_MESSAGES:
-                break
-    if not mails:
+            yield mail
+            count += 1
+            if count >= MAX_MESSAGES:
+                return
+    if not count:
         raise MailError("no e-mail messages found in the mbox file")
-    return mails
+
+
+def parse_mbox(data: bytes) -> list[Mail]:
+    return list(iter_mbox(data))

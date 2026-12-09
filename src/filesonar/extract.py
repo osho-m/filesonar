@@ -27,6 +27,7 @@ from docx import Document
 from PIL import ExifTags, Image, ImageFile, ImageOps, UnidentifiedImageError
 
 from . import mail, media, office
+from .chunking import chunk_text
 from .config import IndexConfig, MediaConfig
 from .models import VIDEO_PROMPT, Captioner, ModelError
 from .office import html_to_text
@@ -336,11 +337,9 @@ def extract_ipynb(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
 
 
 def extract_email(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
-    is_mbox = path.suffix.lower() == ".mbox"
-    mails = mail.parse_mbox(data) if is_mbox else [mail.parse_eml(data)]
     segments: list[Segment] = []
-    if not is_mbox:
-        message = mails[0]
+    if path.suffix.lower() != ".mbox":
+        message = mail.parse_eml(data)
         if body := _clean(message.body):
             segments.append(Segment(body))
         if summary := message.summary():
@@ -348,13 +347,26 @@ def extract_email(path: Path, data: bytes, cfg: IndexConfig) -> Extraction:
         details = join_details(subject=message.subject, sender=message.sender, date=message.date)
         return Extraction(kind="document", segments=segments, details=details)
 
-    # In a mailbox the "page" is the message number, so a result points to the message.
+    # In a mailbox the "page" is the number of the message among those that could be read,
+    # so a result points to the message.
     # Each message carries its own header lines as text, so the per-file chunk limit
     # applies to the whole mailbox and not only to the message bodies.
-    for number, message in enumerate(mails, 1):
+    # No point reading more of it than the indexer will keep, so count the chunks the same
+    # way the indexer does (each message is chunked on its own).
+    messages = mail.iter_mbox(data)
+    kept = 0
+    count = 0
+    cut = False
+    for count, message in enumerate(messages, 1):
         if text := _clean("\n".join((message.summary(), message.body))):
-            segments.append(Segment(text, page=number))
-    details = join_details(messages=str(len(mails)))
+            segments.append(Segment(text, page=count))
+            kept += len(chunk_text(text, cfg.chunk_chars, cfg.chunk_overlap))
+        if kept >= cfg.max_chunks_per_file:
+            cut = next(messages, None) is not None
+            if cut:
+                log.info("%s: stopped after %d messages", path, count)
+            break
+    details = join_details(messages=f"{count}+" if cut else str(count))
     if details:
         segments.append(Segment(details, source="metadata"))
     return Extraction(kind="document", segments=segments, details=details)

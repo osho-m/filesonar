@@ -48,6 +48,22 @@ def test_long_headers_and_attachment_names_are_cut_at_the_limit(monkeypatch):
     assert len(parsed.summary()) < 200
 
 
+def test_a_mailbox_is_parsed_one_message_at_a_time(tmp_path, monkeypatch):
+    original = mail._parse
+    parsed = []
+
+    def counting(data):
+        parsed.append(data)
+        return original(data)
+
+    monkeypatch.setattr(mail, "_parse", counting)
+    p = mbox(tmp_path / "long.mbox", [{"subject": f"s{n}", "body": f"b{n}"} for n in range(50)])
+    messages = mail.iter_mbox(p.read_bytes())
+    assert next(messages).subject == "s0"
+    assert len(parsed) == 1
+    assert len(mail.parse_mbox(p.read_bytes())) == 50
+
+
 def test_a_long_body_is_cut_at_the_limit(monkeypatch):
     monkeypatch.setattr(mail, "MAX_BODY_CHARS", 10)
     parsed = mail.parse_eml(email_message("long", "x" * 100).as_bytes())
